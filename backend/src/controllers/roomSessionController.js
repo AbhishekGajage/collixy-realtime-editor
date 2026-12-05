@@ -1,6 +1,6 @@
 // controllers/roomSessionController.js - Room Session History Controller
 const RoomSession = require('../models/RoomSession');
-const { decrypt } = require('../utils/encryption');
+const { decryptWithStatus } = require('../utils/encryption');
 
 /**
  * GET /api/sessions
@@ -110,12 +110,21 @@ exports.getSessionById = async (req, res) => {
     // Decrypt sensitive fields
     let decryptedCode = '';
     let decryptedLanguage = session.language || 'javascript';
+    let decryptionError = false;
 
     if (session.encryptedCode) {
-      decryptedCode = decrypt(session.encryptedCode);
+      const codeResult = decryptWithStatus(session.encryptedCode);
+      if (codeResult.error) {
+        decryptionError = true;
+      } else {
+        decryptedCode = codeResult.value;
+      }
     }
     if (session.encryptedLanguage) {
-      decryptedLanguage = decrypt(session.encryptedLanguage);
+      const langResult = decryptWithStatus(session.encryptedLanguage);
+      if (!langResult.error && langResult.value) {
+        decryptedLanguage = langResult.value;
+      }
     }
 
     const result = {
@@ -124,6 +133,7 @@ exports.getSessionById = async (req, res) => {
       hostUsername: session.hostUsername,
       language: decryptedLanguage,
       code: decryptedCode,
+      decryptionError,
       status: session.status,
       role: isHost ? 'host' : 'participant',
       participants: (session.participants || []).map((p) => ({

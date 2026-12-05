@@ -76,6 +76,60 @@ const io = new Server(server, {
 const rooms = new Map();
 const users = new Map();
 const disconnectTimers = new Map(); // socketId -> { timerId, roomId, username }
+const snapshotTimers = new Map(); // roomId -> timerId for debounced snapshot saves
+
+/**
+ * Encrypt and persist the room's current code & language snapshot to MongoDB.
+ * Always saves status/closedAt when closing even if encryption fails.
+ */
+async function persistRoomSnapshot(room, { close = false } = {}) {
+  if (!room || !room.sessionId) return;
+
+  if (close && snapshotTimers.has(room.id)) {
+    clearTimeout(snapshotTimers.get(room.id));
+    snapshotTimers.delete(room.id);
+  }
+
+  const updateFields = {};
+  if (close) {
+    updateFields.status = "closed";
+    updateFields.closedAt = new Date();
+  }
+  if (room.language) {
+    updateFields.language = room.language;
+  }
+
+  try {
+    updateFields.encryptedCode = encrypt(room.code || "");
+    updateFields.encryptedLanguage = encrypt(room.language || "javascript");
+  } catch (encErr) {
+    console.error("❌ [BACKEND] Failed to encrypt session snapshot:", encErr.message);
+  }
+
+  try {
+    await RoomSession.findByIdAndUpdate(room.sessionId, updateFields);
+    console.log(
+      `💾 [BACKEND] Session ${room.sessionId} ${close ? "closed with snapshot" : "snapshot auto-saved"}`
+    );
+  } catch (dbErr) {
+    console.error("❌ [BACKEND] Failed to persist session snapshot:", dbErr.message);
+  }
+}
+
+/**
+ * Schedule a debounced encrypted snapshot save while a room is active.
+ */
+function scheduleSnapshotSave(room, delayMs = 3000) {
+  if (!room || !room.sessionId) return;
+  if (snapshotTimers.has(room.id)) {
+    clearTimeout(snapshotTimers.get(room.id));
+  }
+  const timerId = setTimeout(() => {
+    snapshotTimers.delete(room.id);
+    persistRoomSnapshot(room, { close: false });
+  }, delayMs);
+  snapshotTimers.set(room.id, timerId);
+}
 
 // Helper: check if a username is already active in a DIFFERENT room.
 // Returns { roomId, user } if found, or null otherwise.
@@ -389,6 +443,9 @@ io.on("connection", (socket) => {
             await session.save();
             room.sessionId = session._id;
             console.log(`💾 [BACKEND] Session ${session._id} persisted for room ${roomId}`);
+            if (room.code) {
+              await persistRoomSnapshot(room, { close: false });
+            }
           } else {
             console.warn(`⚠️ [BACKEND] Host user "${user.username}" not found in DB — session not persisted`);
           }
@@ -703,6 +760,7 @@ io.on("connection", (socket) => {
         }
         if (language) room.language = language;
         room.lastUpdated = new Date();
+        scheduleSnapshotSave(room);
 
         console.log(
           `✅ [BACKEND] Code updated in room ${roomId} by ${user?.username || "Anonymous"
@@ -740,6 +798,7 @@ io.on("connection", (socket) => {
 
         room.language = language;
         room.lastUpdated = new Date();
+        scheduleSnapshotSave(room);
 
         console.log(
           `✅ [BACKEND] Language changed to ${language} in room ${roomId} by ${user?.username || "Anonymous"
@@ -1010,21 +1069,7 @@ async function handleLeave(socket, roomId, username) {
         );
 
         // ========== SAVE SESSION SNAPSHOT TO DB ==========
-        try {
-          if (room.sessionId) {
-            const encryptedCode = encrypt(room.code || '');
-            const encryptedLanguage = encrypt(room.language || 'javascript');
-            await RoomSession.findByIdAndUpdate(room.sessionId, {
-              encryptedCode,
-              encryptedLanguage,
-              status: 'closed',
-              closedAt: new Date(),
-            });
-            console.log(`💾 [BACKEND] Session ${room.sessionId} closed with encrypted code snapshot`);
-          }
-        } catch (dbErr) {
-          console.error('❌ [BACKEND] Failed to save session snapshot:', dbErr.message);
-        }
+        await persistRoomSnapshot(room, { close: true });
 
         // Notify other users in this room that the host closed the room (not the host themselves)
         socket.to(roomId).emit(ACTIONS.ROOM_CLOSED, {
@@ -1454,6 +1499,7 @@ app.get("/api/env-check", (req, res) => {
         : "Not configured",
       GOOGLE_REDIRECT_URI: process.env.GOOGLE_REDIRECT_URI,
       MONGODB_URI: process.env.MONGODB_URI ? "Configured" : "Not configured",
+      ENCRYPTION_KEY: process.env.ENCRYPTION_KEY ? "Configured" : "Not configured",
       PORT: process.env.PORT || 5001,
     },
     socket: {

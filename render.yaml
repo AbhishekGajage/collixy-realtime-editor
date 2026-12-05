@@ -37,6 +37,9 @@ services:
         sync: false
       - key: EXECUTE_RATE_LIMIT_MAX
         value: 20
+      # 64-char hex AES-256-GCM key for encrypting/decrypting room code snapshots
+      - key: ENCRYPTION_KEY
+        sync: false
 
   # Frontend Static Site (React + Vite SPA)
   - type: web

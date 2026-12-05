@@ -43,13 +43,13 @@ function encrypt(plaintext) {
 }
 
 /**
- * Decrypt a string that was encrypted with encrypt().
+ * Decrypt a string that was encrypted with encrypt(), returning status info.
  *
  * @param {string} encryptedText - The encrypted string in format iv:authTag:ciphertext
- * @returns {string} Decrypted plaintext
+ * @returns {{ value: string, error: string | null }} Decrypted plaintext and any error message
  */
-function decrypt(encryptedText) {
-  if (!encryptedText) return '';
+function decryptWithStatus(encryptedText) {
+  if (!encryptedText) return { value: '', error: null };
 
   try {
     const key = getKey();
@@ -57,7 +57,7 @@ function decrypt(encryptedText) {
 
     if (parts.length !== 3) {
       console.warn('⚠️ Invalid encrypted text format, returning as-is');
-      return encryptedText;
+      return { value: encryptedText, error: null };
     }
 
     const iv = Buffer.from(parts[0], 'hex');
@@ -72,12 +72,21 @@ function decrypt(encryptedText) {
     let decrypted = decipher.update(ciphertext, 'hex', 'utf8');
     decrypted += decipher.final('utf8');
 
-    return decrypted;
+    return { value: decrypted, error: null };
   } catch (error) {
     console.error('❌ Decryption failed:', error.message);
-    // Return empty string rather than throwing — protects against corrupt data
-    return '';
+    return { value: '', error: error.message };
   }
 }
 
-module.exports = { encrypt, decrypt };
+/**
+ * Decrypt a string that was encrypted with encrypt().
+ *
+ * @param {string} encryptedText - The encrypted string in format iv:authTag:ciphertext
+ * @returns {string} Decrypted plaintext
+ */
+function decrypt(encryptedText) {
+  return decryptWithStatus(encryptedText).value;
+}
+
+module.exports = { encrypt, decrypt, decryptWithStatus };

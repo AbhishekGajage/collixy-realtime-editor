@@ -490,9 +490,17 @@ const SessionDetail = () => {
                   `}
                 >
                   <FiCode className="w-12 h-12 mx-auto mb-4 opacity-30" />
-                  <p className="text-lg font-medium">No code snapshot available</p>
+                  <p className="text-lg font-medium">
+                    {session.decryptionError
+                      ? 'Unable to decrypt code snapshot'
+                      : 'No code snapshot available'}
+                  </p>
                   <p className="text-sm mt-1 opacity-70">
-                    Code is saved when the host closes the room
+                    {session.decryptionError
+                      ? 'An encrypted snapshot exists in the database, but the server could not decrypt it (verify ENCRYPTION_KEY).'
+                      : session.status === 'active'
+                        ? 'Session is still active — snapshot saves automatically while editing or when the host closes the room'
+                        : 'Code is saved when the host closes the room'}
                   </p>
                 </div>
               )}
