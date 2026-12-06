@@ -11,7 +11,7 @@ const api = axios.create({
     'Content-Type': 'application/json',
   },
   withCredentials: true,
-  timeout: 15000, // Increased timeout
+  timeout: 60000, // Allow up to 60s for Render free-tier cold starts (~45s)
 });
 
 // NOTE: Code execution used to call the public emkc.org Piston API directly
@@ -67,7 +67,7 @@ api.interceptors.response.use(
     } 
     else if (error.code === 'ERR_NETWORK') {
       console.error('🔌 Network error. Backend might be down or not accessible.');
-      error.message = 'Cannot connect to server. Please make sure the backend is running at http://localhost:5001';
+      error.message = `Cannot connect to server. Please make sure the backend is running at ${API_BASE_URL}`;
     }
     else if (error.response?.status === 404) {
       console.error('🔍 Endpoint not found. Check backend routes.');
@@ -95,47 +95,93 @@ api.interceptors.response.use(
   }
 );
 
-// Test backend connection
-export const testBackendConnection = async () => {
-  try {
-    console.log('🔍 Testing backend connection...');
-    
-    // Try multiple endpoints
-    const endpoints = [
-      `${API_BASE_URL}/api/health`,
-      `${API_BASE_URL}/api/test`,
-    ];
-    
-    for (const endpoint of endpoints) {
+const IS_LOCAL_BACKEND = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(API_BASE_URL);
+const WARM_CACHE_TTL_MS = 2 * 60 * 1000;
+
+let activeWakeUpPromise = null;
+let lastWakeUpSuccess = null;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Wake up the backend by calling /api/health and retrying through Render
+ * free-tier cold starts (up to ~65s on remote deployments).
+ * Deduplicates concurrent callers so navigating pages reuses the in-flight ping.
+ */
+export const wakeUpBackend = async ({
+  force = false,
+  maxWaitMs = IS_LOCAL_BACKEND ? 5000 : 65000,
+  retryIntervalMs = 3000,
+} = {}) => {
+  if (!force && lastWakeUpSuccess && Date.now() - lastWakeUpSuccess.timestamp < WARM_CACHE_TTL_MS) {
+    return lastWakeUpSuccess.result;
+  }
+
+  if (!force && activeWakeUpPromise) {
+    return activeWakeUpPromise;
+  }
+
+  const runWakeUp = async () => {
+    const healthEndpoint = `${API_BASE_URL}/api/health`;
+    const deadline = Date.now() + maxWaitMs;
+    let attempt = 0;
+
+    console.log(`🔍 Waking up / checking backend at ${healthEndpoint}...`);
+
+    while (true) {
+      attempt += 1;
+      const remainingMs = deadline - Date.now();
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), Math.max(remainingMs, 5000));
+
       try {
-        console.log(`🔗 Trying: ${endpoint}`);
-        const response = await fetch(endpoint, { 
+        console.log(`🔗 Backend health ping attempt #${attempt}: ${healthEndpoint}`);
+        const response = await fetch(healthEndpoint, {
           method: 'GET',
           headers: { 'Content-Type': 'application/json' },
-          mode: 'cors'
+          mode: 'cors',
+          signal: controller.signal,
         });
-        
+        clearTimeout(timeoutId);
+
         if (response.ok) {
           const data = await response.json();
-          console.log(`✅ Connected to: ${endpoint}`, data);
-          return { success: true, endpoint, data };
+          const result = { success: true, endpoint: healthEndpoint, data };
+          lastWakeUpSuccess = { timestamp: Date.now(), result };
+          console.log(`✅ Backend ready (${healthEndpoint}):`, data);
+          return result;
         }
+
+        console.warn(`⏳ Backend returned HTTP ${response.status} (attempt #${attempt})`);
       } catch (err) {
-        console.log(`❌ Failed: ${endpoint}`, err.message);
+        clearTimeout(timeoutId);
+        console.warn(`⏳ Backend ping attempt #${attempt} failed:`, err.message);
       }
+
+      if (Date.now() + retryIntervalMs >= deadline) {
+        break;
+      }
+
+      await sleep(retryIntervalMs);
     }
-    
-    return { 
-      success: false, 
-      message: `Cannot connect to backend server. Make sure it's running at ${API_BASE_URL}` 
+
+    lastWakeUpSuccess = null;
+    return {
+      success: false,
+      message: `Cannot connect to backend server. Make sure it's running at ${API_BASE_URL}`,
     };
-  } catch (error) {
-    console.error('Connection test failed:', error);
-    return { 
-      success: false, 
-      message: 'Connection test failed: ' + error.message 
-    };
-  }
+  };
+
+  activeWakeUpPromise = runWakeUp().finally(() => {
+    activeWakeUpPromise = null;
+  });
+
+  return activeWakeUpPromise;
+};
+
+// Test backend connection (reuses any in-flight app-mount wake-up ping unless forced)
+export const testBackendConnection = async (options = {}) => {
+  return wakeUpBackend(options);
 };
 
 // Auth API calls

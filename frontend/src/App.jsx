@@ -1,5 +1,7 @@
 // frontend/src/App.jsx
+import { useEffect } from 'react';
 import { Navigate, Route, BrowserRouter as Router, Routes } from 'react-router-dom';
+import { wakeUpBackend } from './services/api';
 import { ThemeProvider } from './Context/ThemeContext.jsx';
 import { UserProvider } from './Context/userContext.jsx';
 import AuthCallback from './pages/AuthCallback';
@@ -19,6 +21,20 @@ import PrivacyPolicy from './pages/PrivacyPolicy.jsx';
 import TermsOfService from './pages/TermsOfService.jsx';
 import ScrollToTop from './components/common/ScrollToTop.jsx';
 function App() {
+  // Wake up Render free-tier backend as soon as any page of the site is opened,
+  // and keep it warm while the user has the tab visibly open.
+  useEffect(() => {
+    wakeUpBackend();
+
+    const keepAliveInterval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        wakeUpBackend({ force: true });
+      }
+    }, 10 * 60 * 1000);
+
+    return () => clearInterval(keepAliveInterval);
+  }, []);
+
   return (
     <ThemeProvider>
       <UserProvider>

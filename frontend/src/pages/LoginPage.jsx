@@ -166,7 +166,7 @@ const LoginPage = () => {
           setBackendStatus('disconnected');
           console.error('❌ Backend connection failed:', result.message);
           setErrors({ 
-            general: result.message || 'Cannot connect to server. Make sure backend is running at http://localhost:5001' 
+            general: result.message || 'Cannot connect to backend server. Please try again.' 
           });
         }
       } catch (error) {
@@ -392,7 +392,7 @@ const LoginPage = () => {
     setConnectionTestResult(null);
     
     try {
-      const result = await testBackendConnection();
+      const result = await testBackendConnection({ force: true });
       setConnectionTestResult(result);
       
       if (result.success) {
@@ -405,7 +405,7 @@ const LoginPage = () => {
     } catch (error) {
       setBackendStatus('disconnected');
       setErrors({ 
-        general: 'Cannot connect to server. Make sure backend is running at http://localhost:5001' 
+        general: 'Cannot connect to backend server. Please try again.' 
       });
     }
   }, []);
@@ -513,7 +513,7 @@ const LoginPage = () => {
                 {backendStatus === 'checking' && (
                   <div className="inline-flex items-center px-3 py-1 rounded-full text-sm bg-blue-100 text-blue-800">
                     <div className="w-2 h-2 bg-blue-500 rounded-full mr-2 animate-pulse"></div>
-                    Checking server connection...
+                    Waking up server (may take up to 45s)...
                   </div>
                 )}
                 
