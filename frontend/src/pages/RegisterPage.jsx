@@ -4,7 +4,8 @@ import { register, getGoogleAuthUrl, authAPI } from '../services/api';
 import { storeRegistrationData } from '../utils/storage';
 import { useTheme } from '../Context/useTheme';
 import { useUser } from '../Context/userContext';
-import { GoogleButton, GitHubButton } from '../components/auth/AuthComponents';
+import { useBackendStatus } from '../hooks/useBackendStatus';
+import { GoogleButton, GitHubButton, ConnectionStatusBanner } from '../components/auth/AuthComponents';
 
 const RegisterPage = () => {
   const navigate = useNavigate();
@@ -36,10 +37,20 @@ const RegisterPage = () => {
   const [serverError, setServerError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
+  const {
+    backendStatus,
+    connectionTestResult,
+    connectionError,
+    isBackendReady,
+    retryConnection,
+  } = useBackendStatus();
+
   // Computed: true when any OAuth flow is in progress
   const isOAuthLoading = googleLoading || gitHubLoading;
   // Computed: true when anything is processing (OAuth or form submit)
   const isAnyLoading = loading || isOAuthLoading;
+  // Disable form controls while processing or while backend is not ready
+  const isFormDisabled = isAnyLoading || !isBackendReady;
 
   // Handle escape key
   useEffect(() => {
@@ -139,6 +150,11 @@ const RegisterPage = () => {
     setServerError('');
     setSuccessMessage('');
 
+    if (!isBackendReady) {
+      setServerError('Server is still waking up or offline. Please wait until it connects.');
+      return;
+    }
+
     if (!validateForm()) {
       return;
     }
@@ -203,6 +219,10 @@ const RegisterPage = () => {
   };
 
   const handleGoogleSignUp = async () => {
+    if (!isBackendReady) {
+      setServerError('Server is not ready yet. Please wait until it connects.');
+      return;
+    }
     try {
       setGoogleLoading(true);
       setServerError('');
@@ -221,6 +241,10 @@ const RegisterPage = () => {
   };
 
   const handleGitHubSignUp = async () => {
+    if (!isBackendReady) {
+      setServerError('Server is not ready yet. Please wait until it connects.');
+      return;
+    }
     try {
       setGitHubLoading(true);
       setServerError('');
@@ -349,28 +373,43 @@ const RegisterPage = () => {
               </p>
             </div>
 
-            {/* Social Sign Up Buttons - Side by Side */}
-            <div className="flex gap-3 mb-3">
-              <GoogleButton
-                onClick={handleGoogleSignUp}
-                disabled={isAnyLoading}
-                loading={googleLoading}
-              />
-              <GitHubButton
-                onClick={handleGitHubSignUp}
-                disabled={isAnyLoading}
-                loading={gitHubLoading}
-              />
-            </div>
+            {/* Connection status indicator */}
+            <ConnectionStatusBanner
+              backendStatus={backendStatus}
+              connectionTestResult={connectionTestResult}
+              onRetry={() => {
+                setServerError('');
+                retryConnection();
+              }}
+              className="mb-3"
+            />
 
-            {/* Divider */}
-            <div className="relative my-3.5 flex items-center">
-              <div className="flex-1 border-t border-gray-200 dark:border-gray-800"></div>
-              <span className="px-3 text-[11px] uppercase tracking-wider text-gray-400 dark:text-gray-500 bg-white dark:bg-gray-900 font-medium">
-                or register with email
-              </span>
-              <div className="flex-1 border-t border-gray-200 dark:border-gray-800"></div>
-            </div>
+            {/* Social Sign Up Buttons - Only shown once backend is ready */}
+            {isBackendReady && (
+              <>
+                <div className="flex gap-3 mb-3">
+                  <GoogleButton
+                    onClick={handleGoogleSignUp}
+                    disabled={isAnyLoading}
+                    loading={googleLoading}
+                  />
+                  <GitHubButton
+                    onClick={handleGitHubSignUp}
+                    disabled={isAnyLoading}
+                    loading={gitHubLoading}
+                  />
+                </div>
+
+                {/* Divider */}
+                <div className="relative my-3.5 flex items-center">
+                  <div className="flex-1 border-t border-gray-200 dark:border-gray-800"></div>
+                  <span className="px-3 text-[11px] uppercase tracking-wider text-gray-400 dark:text-gray-500 bg-white dark:bg-gray-900 font-medium">
+                    or register with email
+                  </span>
+                  <div className="flex-1 border-t border-gray-200 dark:border-gray-800"></div>
+                </div>
+              </>
+            )}
 
             {/* Success Notification */}
             {successMessage && (
@@ -383,12 +422,12 @@ const RegisterPage = () => {
             )}
 
             {/* Server Error Notification */}
-            {serverError && (
+            {(serverError || connectionError) && (
               <div className="mb-3 p-3 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 rounded-xl text-xs flex items-center">
                 <svg className="w-4 h-4 mr-2 shrink-0" fill="currentColor" viewBox="0 0 20 20">
                   <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
                 </svg>
-                <span>{serverError}</span>
+                <span>{serverError || connectionError}</span>
               </div>
             )}
 
@@ -414,7 +453,7 @@ const RegisterPage = () => {
                       autoComplete="username"
                       value={formData.username}
                       onChange={handleChange}
-                      disabled={isAnyLoading}
+                      disabled={isFormDisabled}
                       placeholder="johndoe"
                       className={`block w-full pl-8 pr-3 py-2 text-xs sm:text-sm border ${
                         errors.username ? 'border-red-400 focus:ring-red-400' : 'border-gray-300 dark:border-gray-700'
@@ -442,7 +481,7 @@ const RegisterPage = () => {
                       autoComplete="email"
                       value={formData.email}
                       onChange={handleChange}
-                      disabled={isAnyLoading}
+                      disabled={isFormDisabled}
                       placeholder="you@example.com"
                       className={`block w-full pl-8 pr-3 py-2 text-xs sm:text-sm border ${
                         errors.email ? 'border-red-400 focus:ring-red-400' : 'border-gray-300 dark:border-gray-700'
@@ -473,7 +512,7 @@ const RegisterPage = () => {
                       autoComplete="new-password"
                       value={formData.password}
                       onChange={handleChange}
-                      disabled={isAnyLoading}
+                      disabled={isFormDisabled}
                       placeholder="••••••••"
                       className={`block w-full pl-8 pr-8 py-2 text-xs sm:text-sm border ${
                         errors.password ? 'border-red-400 focus:ring-red-400' : 'border-gray-300 dark:border-gray-700'
@@ -481,8 +520,9 @@ const RegisterPage = () => {
                     />
                     <button
                       type="button"
+                      disabled={isFormDisabled}
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 cursor-pointer"
+                      className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       tabIndex={-1}
                     >
                       {showPassword ? (
@@ -518,7 +558,7 @@ const RegisterPage = () => {
                       autoComplete="new-password"
                       value={formData.confirmPassword}
                       onChange={handleChange}
-                      disabled={isAnyLoading}
+                      disabled={isFormDisabled}
                       placeholder="••••••••"
                       className={`block w-full pl-8 pr-8 py-2 text-xs sm:text-sm border ${
                         errors.confirmPassword ? 'border-red-400 focus:ring-red-400' : 'border-gray-300 dark:border-gray-700'
@@ -526,8 +566,9 @@ const RegisterPage = () => {
                     />
                     <button
                       type="button"
+                      disabled={isFormDisabled}
                       onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                      className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 cursor-pointer"
+                      className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       tabIndex={-1}
                     >
                       {showConfirmPassword ? (
@@ -571,8 +612,8 @@ const RegisterPage = () => {
                     type="checkbox"
                     checked={agreedToTerms}
                     onChange={(e) => setAgreedToTerms(e.target.checked)}
-                    disabled={isAnyLoading}
-                    className="cursor-pointer h-3.5 w-3.5 text-blue-600 focus:ring-blue-500 border-gray-300 dark:border-gray-700 rounded mr-2"
+                    disabled={isFormDisabled}
+                    className="cursor-pointer h-3.5 w-3.5 text-blue-600 focus:ring-blue-500 border-gray-300 dark:border-gray-700 rounded mr-2 disabled:cursor-not-allowed"
                   />
                   <span>
                     I agree to the{' '}
@@ -586,7 +627,7 @@ const RegisterPage = () => {
               {/* Submit Button */}
               <button
                 type="submit"
-                disabled={isAnyLoading}
+                disabled={isFormDisabled}
                 className="cursor-pointer w-full bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:from-blue-700 hover:via-indigo-700 hover:to-purple-700 text-white font-semibold py-2.5 px-4 rounded-xl shadow-md hover:shadow-lg hover:shadow-indigo-500/25 transition-all duration-200 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed mt-2"
               >
                 {loading ? (
@@ -598,7 +639,13 @@ const RegisterPage = () => {
                     <span>Creating Account...</span>
                   </>
                 ) : (
-                  <span>Create Account</span>
+                  <span>
+                    {backendStatus === 'checking'
+                      ? 'Waking Up Server...'
+                      : backendStatus === 'disconnected'
+                        ? 'Server Offline'
+                        : 'Create Account'}
+                  </span>
                 )}
               </button>
             </form>

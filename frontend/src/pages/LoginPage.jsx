@@ -11,8 +11,10 @@ import {
   Divider,
   FormInput,
   SubmitButton,
+  ConnectionStatusBanner,
 } from '../components/auth/AuthComponents';
-import { authAPI, testBackendConnection } from '../services/api';
+import { authAPI } from '../services/api';
+import { useBackendStatus } from '../hooks/useBackendStatus';
 import { getRegistrationData, clearRegistrationData } from '../utils/storage';
 
 const LoginPage = () => {
@@ -41,10 +43,16 @@ const LoginPage = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [isGitHubLoading, setIsGitHubLoading] = useState(false);
-  const [backendStatus, setBackendStatus] = useState('checking');
-  const [connectionTestResult, setConnectionTestResult] = useState(null);
   const [successMessage, setSuccessMessage] = useState('');
   const [rememberMe, setRememberMe] = useState(() => localStorage.getItem('rememberMe') === 'true');
+
+  const {
+    backendStatus,
+    connectionTestResult,
+    connectionError,
+    isBackendReady,
+    retryConnection,
+  } = useBackendStatus();
 
   // Computed: true when any OAuth flow is in progress
   const isOAuthLoading = isGoogleLoading || isGitHubLoading;
@@ -141,43 +149,6 @@ const LoginPage = () => {
           }
         }, 3000);
       }
-      
-      // 4. Check backend connection
-      try {
-        console.log('🔍 Checking backend connection...');
-        const result = await testBackendConnection();
-        
-        if (!mounted) return;
-        
-        setConnectionTestResult(result);
-        
-        if (result.success) {
-          setBackendStatus('connected');
-          console.log('✅ Backend connected successfully:', result.endpoint);
-          
-          // Optional: Check Google OAuth configuration
-          try {
-            const debugRes = await authAPI.getGoogleDebug();
-            console.log('🔧 Google OAuth config check:', debugRes.data?.configured ? 'Configured' : 'Not configured');
-          } catch (debugError) {
-            console.warn('⚠️ Could not fetch Google debug info:', debugError.message);
-          }
-        } else {
-          setBackendStatus('disconnected');
-          console.error('❌ Backend connection failed:', result.message);
-          setErrors({ 
-            general: result.message || 'Cannot connect to backend server. Please try again.' 
-          });
-        }
-      } catch (error) {
-        if (!mounted) return;
-        
-        console.error('❌ Connection check error:', error);
-        setBackendStatus('disconnected');
-        setErrors({ 
-          general: 'Cannot connect to server. Make sure backend is running at http://localhost:5001' 
-        });
-      }
     };
     
     initializePage();
@@ -187,6 +158,18 @@ const LoginPage = () => {
       mounted = false;
     };
   }, []);
+
+  // Optional: Check Google OAuth configuration once backend is ready
+  useEffect(() => {
+    if (!isBackendReady) return;
+    authAPI.getGoogleDebug()
+      .then((debugRes) => {
+        console.log('🔧 Google OAuth config check:', debugRes.data?.configured ? 'Configured' : 'Not configured');
+      })
+      .catch((debugError) => {
+        console.warn('⚠️ Could not fetch Google debug info:', debugError.message);
+      });
+  }, [isBackendReady]);
 
   // Handler functions with useCallback to prevent unnecessary re-renders
   const handleChange = useCallback((e) => {
@@ -233,7 +216,13 @@ const LoginPage = () => {
 
   const handleSubmit = useCallback(async (e) => {
     e.preventDefault();
-    
+    if (!isBackendReady) {
+      setErrors({
+        general: 'Server is still waking up or offline. Please wait until it connects.',
+      });
+      return;
+    }
+
     const validationErrors = validateForm();
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
@@ -295,12 +284,12 @@ const LoginPage = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [formData, validateForm, setUser, navigate, location.state?.from, rememberMe]);
+  }, [formData, validateForm, setUser, navigate, location.state?.from, rememberMe, isBackendReady]);
 
   const handleGoogleLogin = useCallback(async () => {
-    if (backendStatus === 'disconnected') {
+    if (!isBackendReady) {
       setErrors({ 
-        general: 'Cannot connect to server. Make sure backend is running at http://localhost:5001' 
+        general: 'Server is not ready yet. Please wait until it connects.' 
       });
       return;
     }
@@ -345,12 +334,12 @@ const LoginPage = () => {
       setErrors({ general: errorMessage });
       setIsGoogleLoading(false);
     }
-  }, [backendStatus]);
+  }, [isBackendReady]);
 
   const handleGitHubLogin = useCallback(async () => {
-    if (backendStatus === 'disconnected') {
+    if (!isBackendReady) {
       setErrors({
-        general: 'Cannot connect to server. Make sure backend is running at http://localhost:5001'
+        general: 'Server is not ready yet. Please wait until it connects.'
       });
       return;
     }
@@ -383,32 +372,7 @@ const LoginPage = () => {
       setErrors({ general: errorMessage });
       setIsGitHubLoading(false);
     }
-  }, [backendStatus]);
-
-  const retryConnection = useCallback(async () => {
-    setBackendStatus('checking');
-    setErrors({});
-    setSuccessMessage('');
-    setConnectionTestResult(null);
-    
-    try {
-      const result = await testBackendConnection({ force: true });
-      setConnectionTestResult(result);
-      
-      if (result.success) {
-        setBackendStatus('connected');
-      } else {
-        setBackendStatus('disconnected');
-        setErrors({ general: result.message });
-      }
-    // eslint-disable-next-line no-unused-vars
-    } catch (error) {
-      setBackendStatus('disconnected');
-      setErrors({ 
-        general: 'Cannot connect to backend server. Please try again.' 
-      });
-    }
-  }, []);
+  }, [isBackendReady]);
 
   // Handle escape key to go back to home
   useEffect(() => {
@@ -509,38 +473,18 @@ const LoginPage = () => {
               )}
               
               {/* Connection status indicator */}
-              <div className="mb-6">
-                {backendStatus === 'checking' && (
-                  <div className="inline-flex items-center px-3 py-1 rounded-full text-sm bg-blue-100 text-blue-800">
-                    <div className="w-2 h-2 bg-blue-500 rounded-full mr-2 animate-pulse"></div>
-                    Waking up server (may take up to 45s)...
-                  </div>
-                )}
-                
-                {backendStatus === 'connected' && connectionTestResult && (
-                  <div className="inline-flex items-center px-3 py-1 rounded-full text-sm bg-green-100 text-green-800">
-                    <div className="w-2 h-2 bg-green-500 rounded-full mr-2"></div>
-                    Server connected
-                  </div>
-                )}
-                
-                {backendStatus === 'disconnected' && (
-                  <div className="inline-flex flex-col items-center">
-                    <div className="inline-flex items-center px-3 py-1 rounded-full text-sm bg-red-100 text-red-800 mb-2">
-                      <div className="w-2 h-2 bg-red-500 rounded-full mr-2"></div>
-                      Server disconnected
-                    </div>
-                    <button
-                      onClick={retryConnection}
-                      className="text-sm text-blue-600 hover:text-blue-800 underline"
-                    >
-                      Retry connection
-                    </button>
-                  </div>
-                )}
-              </div>
+              <ConnectionStatusBanner
+                backendStatus={backendStatus}
+                connectionTestResult={connectionTestResult}
+                onRetry={() => {
+                  setErrors({});
+                  setSuccessMessage('');
+                  retryConnection();
+                }}
+                className="mb-6"
+              />
               
-              {backendStatus === 'connected' && (
+              {isBackendReady && (
                 <>
                   <div className="flex gap-3 mb-2">
                     <GoogleButton
@@ -559,12 +503,12 @@ const LoginPage = () => {
                 </>
               )}
               
-              {errors.general && (
+              {(errors.general || connectionError) && (
                 <div className="mb-6 p-4 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 rounded-lg flex items-center">
                   <svg className="w-5 h-5 mr-2" fill="currentColor" viewBox="0 0 20 20">
                     <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
                   </svg>
-                  {errors.general}
+                  {errors.general || connectionError}
                 </div>
               )}
               
@@ -577,7 +521,7 @@ const LoginPage = () => {
                   onChange={handleChange}
                   placeholder="you@example.com"
                   error={errors.email}
-                  disabled={isAnyLoading || backendStatus === 'disconnected'}
+                  disabled={isAnyLoading || !isBackendReady}
                   className="w-full"
                 />
                 
@@ -589,7 +533,7 @@ const LoginPage = () => {
                   onChange={handleChange}
                   placeholder="••••••••"
                   error={errors.password}
-                  disabled={isAnyLoading || backendStatus === 'disconnected'}
+                  disabled={isAnyLoading || !isBackendReady}
                   className="w-full"
                 />
                 
@@ -599,8 +543,8 @@ const LoginPage = () => {
                       type="checkbox"
                       checked={rememberMe}
                       onChange={(e) => setRememberMe(e.target.checked)}
-                      disabled={isAnyLoading}
-                      className="mr-2 rounded h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 cursor-pointer"
+                      disabled={isAnyLoading || !isBackendReady}
+                      className="mr-2 rounded h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 cursor-pointer disabled:cursor-not-allowed"
                     />
                     <span className="text-sm text-gray-600 dark:text-gray-400">
                       Remember me
@@ -615,11 +559,15 @@ const LoginPage = () => {
                 </div>
                 
                 <SubmitButton 
-                  disabled={isAnyLoading || backendStatus === 'disconnected'} 
+                  disabled={isAnyLoading || !isBackendReady} 
                   loading={isLoading}
                   className="w-full"
                 >
-                  {backendStatus === 'disconnected' ? 'Server Offline' : 'Sign In'}
+                  {backendStatus === 'checking'
+                    ? 'Waking Up Server...'
+                    : backendStatus === 'disconnected'
+                      ? 'Server Offline'
+                      : 'Sign In'}
                 </SubmitButton>
               </form>
               

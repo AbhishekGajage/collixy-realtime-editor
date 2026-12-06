@@ -135,3 +135,43 @@ export const RememberMeCheckbox = ({ checked, onChange }) => (
     </label>
   </div>
 );
+
+// Backend Connection Status Banner Component
+export const ConnectionStatusBanner = ({
+  backendStatus,
+  connectionTestResult,
+  onRetry,
+  className = 'mb-6',
+}) => (
+  <div className={className}>
+    {backendStatus === 'checking' && (
+      <div className="inline-flex items-center px-3 py-1 rounded-full text-xs sm:text-sm bg-blue-100 text-blue-800">
+        <div className="w-2 h-2 bg-blue-500 rounded-full mr-2 animate-pulse"></div>
+        Waking up server (may take up to 45s)...
+      </div>
+    )}
+
+    {backendStatus === 'connected' && connectionTestResult && (
+      <div className="inline-flex items-center px-3 py-1 rounded-full text-xs sm:text-sm bg-green-100 text-green-800">
+        <div className="w-2 h-2 bg-green-500 rounded-full mr-2"></div>
+        Server connected
+      </div>
+    )}
+
+    {backendStatus === 'disconnected' && (
+      <div className="inline-flex flex-col items-start gap-1.5">
+        <div className="inline-flex items-center px-3 py-1 rounded-full text-xs sm:text-sm bg-red-100 text-red-800">
+          <div className="w-2 h-2 bg-red-500 rounded-full mr-2"></div>
+          Server disconnected
+        </div>
+        <button
+          type="button"
+          onClick={onRetry}
+          className="text-xs sm:text-sm text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+        >
+          Retry connection
+        </button>
+      </div>
+    )}
+  </div>
+);
